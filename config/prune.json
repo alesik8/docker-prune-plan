@@ -1,0 +1,5 @@
+{
+  "confirm": "ask",
+  "containers": true,
+  "images": true
+}
