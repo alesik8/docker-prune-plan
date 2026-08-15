@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../lib/prune_plan.sh
+. "$script_dir/../lib/prune_plan.sh"
+
+usage() {
+  cat <<'EOF'
+usage: docker-prune [options]
+
+  --dry-run          print the plan and stop
+  -y, --yes          skip the confirmation prompt
+  --config PATH      config file to read (default: config/prune.json)
+  -h, --help         show this text
+EOF
+}
+
+collect_images() {
+  docker image ls --quiet --filter dangling=true
+}
+
+collect_containers() {
+  docker ps --quiet --filter status=exited
+}
+
+main() {
+  local config="$script_dir/../config/prune.json"
+  local dry_run=0 assume_yes=0
+
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --dry-run) dry_run=1 ;;
+      -y|--yes) assume_yes=1 ;;
+      --config)
+        shift
+        if [ "$#" -eq 0 ]; then
+          printf 'missing value for --config\n' >&2
+          return 2
+        fi
+        config="$1"
+        ;;
+      -h|--help)
+        usage
+        return 0
+        ;;
+      *)
+        printf 'unknown option: %s\n' "$1" >&2
+        usage >&2
+        return 2
+        ;;
+    esac
+    shift
+  done
+
+  prune_plan_load_config "$config"
+
+  if ! command -v docker >/dev/null 2>&1; then
+    printf 'docker is not on PATH\n' >&2
+    return 3
+  fi
+
+  local images="" containers=""
+  if [ "$PRUNE_IMAGES" = "true" ]; then
+    images="$(collect_images | prune_plan_clean_ids)"
+  fi
+  if [ "$PRUNE_CONTAINERS" = "true" ]; then
+    containers="$(collect_containers | prune_plan_clean_ids)"
+  fi
+
+  local image_count container_count total
+  image_count="$(printf '%s\n' "$images" | prune_plan_count)"
+  container_count="$(printf '%s\n' "$containers" | prune_plan_count)"
+  total=$((image_count + container_count))
+
+  printf 'dangling images: %s\n' "$image_count"
+  printf '%s\n' "$images" | prune_plan_render
+  printf 'exited containers: %s\n' "$container_count"
+  printf '%s\n' "$containers" | prune_plan_render
+
+  if [ "$total" -eq 0 ]; then
+    printf 'nothing to remove\n'
+    return 0
+  fi
+
+  if [ "$dry_run" -eq 1 ]; then
+    printf 'dry run: %s item(s) would be removed\n' "$total"
+    return 0
+  fi
+
+  if [ "$assume_yes" -ne 1 ]; then
+    if ! prune_plan_confirm "$total"; then
+      printf 'aborted\n'
+      return 0
+    fi
+  fi
+
+  if [ "$image_count" -gt 0 ]; then
+    printf '%s\n' "$images" | xargs docker image rm --force >/dev/null
+  fi
+  if [ "$container_count" -gt 0 ]; then
+    printf '%s\n' "$containers" | xargs docker container rm --force >/dev/null
+  fi
+  printf 'removed %s item(s)\n' "$total"
+}
+
+main "$@"
