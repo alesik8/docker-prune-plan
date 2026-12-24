@@ -9,6 +9,7 @@ deleting things I still wanted, so now the list comes before the delete.
 - collects dangling image IDs and exited container IDs
 - prints them as a plain list with a count per group
 - asks for one yes/no confirmation before removing anything
+- answering N aborts and leaves everything in place
 - `--dry-run` stops after printing, `--yes` skips the prompt
 - reads defaults from `config/prune.json`
 
